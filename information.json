@@ -1,6 +1,6 @@
 {
     "id_name": "e_7zip",
-    "name": "7zip installer",
+    "name": "7zip Installer (Dev)",
     "version": 1,
     "author": "tom",
     "description": "Installs 7zip",
