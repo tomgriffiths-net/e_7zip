@@ -1,6 +1,12 @@
 <?php
 class e_7zip{
     public static function init():void{
+        // Questions need someone at a terminal. Unattended runs skip them,
+        // and extract(), create() and test() just return false if 7zip is missing.
+        if(!sysenv::terminalInfo()['tty']){
+            return;
+        }
+
         if(!self::path()){
             echo "A package requires 7zip to be installed, do you want to install it?\n";
             if(user_input::yesNo()){
@@ -18,6 +24,14 @@ class e_7zip{
             }
             if(user_input::yesNo()){
                 self::register();
+            }
+        }
+
+        // Windows 7-Zip always has RAR support, Linux builds need a separate package for it.
+        if(PHP_OS_FAMILY !== 'Windows' && !self::supportsRar() && self::rarSupportPackage()){
+            echo "7zip is installed without RAR support so it cannot extract .rar files, would you like to add it?\n";
+            if(user_input::yesNo()){
+                self::installRarSupport();
             }
         }
     }
@@ -61,6 +75,22 @@ class e_7zip{
         return cmd::which('7z') !== null;
     }
 
+    /**
+     * Checks whether 7zip can extract .rar archives.
+     *
+     * @return boolean Whether the RAR codec is available.
+     */
+    public static function supportsRar():bool{
+        $exe = self::path();
+        if(!$exe){
+            return false;
+        }
+
+        // "7z i" lists codecs, a line ending in "Rar5" means RAR5 (and older RAR) archives can be decompressed.
+        exec(cmd::arg($exe) . ' i 2>&1', $out, $code);
+        return $code === 0 && preg_match('/\bRar5\s*$/m', implode("\n", $out)) === 1;
+    }
+
     public static function install():bool{
         if(self::path()){
             mklog(1, "7zip already installed");
@@ -88,6 +118,11 @@ class e_7zip{
             if(!(linuxcmd::aptInstall('7zip') || linuxcmd::aptInstall('p7zip-full')) || !self::path()){
                 mklog(3, "Failed to install 7zip with apt");
                 return false;
+            }
+
+            // Not required, a failure here only means .rar files can't be extracted.
+            if(!self::supportsRar()){
+                self::installRarSupport();
             }
         }
 
@@ -117,6 +152,107 @@ class e_7zip{
         }
 
         mklog(1, "Registered 7z on PATH");
+        return true;
+    }
+
+    /**
+     * Extracts an archive (7z, zip, tar, gz, rar if supportsRar(), and many more), keeping its folders.
+     * Existing files in the destination are overwritten. Never asks questions, returns false if 7zip is not installed.
+     *
+     * @param string $archive The archive to extract.
+     * @param string $destDir The folder to extract into, created if it doesn't exist.
+     * @return boolean Whether the archive was extracted.
+     */
+    public static function extract(string $archive, string $destDir):bool{
+        if(!is_file($archive)){
+            mklog(2, "Cannot extract $archive: file not found");
+            return false;
+        }
+        return self::run('x ' . cmd::arg($archive) . ' -o' . cmd::arg($destDir), "extract $archive");
+    }
+
+    /**
+     * Creates an archive from a file or folder, the type comes from the extension (.7z, .zip, .tar, ...).
+     * A folder is stored with its own name at the top of the archive. If the archive already exists the input is added to it.
+     * Never asks questions, returns false if 7zip is not installed.
+     *
+     * @param string $inPath The file or folder to archive.
+     * @param string $outArchive The archive to create.
+     * @return boolean Whether the archive was created.
+     */
+    public static function create(string $inPath, string $outArchive):bool{
+        if(!file_exists($inPath)){
+            mklog(2, "Cannot archive $inPath: not found");
+            return false;
+        }
+        return self::run('a ' . cmd::arg($outArchive) . ' ' . cmd::arg($inPath), "create $outArchive");
+    }
+
+    /**
+     * Checks an archive's integrity. Never asks questions, returns false if 7zip is not installed.
+     *
+     * @param string $archive The archive to test.
+     * @return boolean Whether the archive is intact.
+     */
+    public static function test(string $archive):bool{
+        if(!is_file($archive)){
+            mklog(2, "Cannot test $archive: file not found");
+            return false;
+        }
+        return self::run('t ' . cmd::arg($archive), "test $archive");
+    }
+
+    private static function run(string $args, string $action):bool{
+        $exe = self::path();
+        if(!$exe){
+            mklog(2, "Cannot $action: 7zip is not installed");
+            return false;
+        }
+
+        // -y: yes to all questions, -bd: no progress indicator.
+        exec(cmd::arg($exe) . ' ' . $args . ' -y -bd 2>&1', $out, $code);
+
+        // 0 = ok, 1 = warning (e.g. a file was locked), 2+ = real error.
+        if($code > 1){
+            mklog(3, "7zip failed to $action (exit $code):\n" . implode("\n", array_slice($out, -10)));
+            return false;
+        }
+        if($code === 1){
+            mklog(2, "7zip finished $action with warnings:\n" . implode("\n", array_slice($out, -10)));
+        }
+        return true;
+    }
+
+    /**
+     * Finds the apt package that adds RAR support to the installed 7zip, if apt has it.
+     */
+    private static function rarSupportPackage():?string{
+        if(PHP_OS_FAMILY === 'Windows' || !cmd::which('apt-get') || !($exe = self::path())){
+            return null;
+        }
+
+        // The 7zip package's RAR codec is the separate 7zip-rar package, the older p7zip's is p7zip-rar.
+        // Both are in Ubuntu's multiverse (Debian: non-free).
+        exec(cmd::arg($exe) . ' 2>&1', $banner);
+        $package = str_contains(implode("\n", $banner), 'p7zip') ? 'p7zip-rar' : '7zip-rar';
+
+        exec('apt-cache show ' . cmd::arg($package) . ' > /dev/null 2>&1', $_, $code);
+        return $code === 0 ? $package : null;
+    }
+
+    private static function installRarSupport():bool{
+        $package = self::rarSupportPackage();
+        if(!$package){
+            mklog(2, "RAR support for 7zip is not available from apt, enable multiverse (Ubuntu) or non-free (Debian) to get it");
+            return false;
+        }
+
+        if(!linuxcmd::aptInstall($package) || !self::supportsRar()){
+            mklog(2, "Failed to add RAR support to 7zip ($package)");
+            return false;
+        }
+
+        mklog(1, "Added RAR support to 7zip");
         return true;
     }
 }
