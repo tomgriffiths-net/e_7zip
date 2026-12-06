@@ -1,8 +1,10 @@
 {
-    "id_name": "e_7zip",
+    "id": "e_7zip",
     "name": "7zip Installer (Dev)",
-    "version": 1,
+    "version": "1.2.0",
     "author": "tom",
     "description": "Installs 7zip",
-    "dependencies": []
+    "dependencies": [],
+    "operatingSystems": [],
+    "minCliVersion": "2.1.0"
 }
