@@ -1,12 +1,16 @@
 {
     "id": "e_7zip",
-    "version": "1.3.0",
+    "version": "1.5.0",
     "author": "tom",
-    "name": "7zip Installer (Dev)",
+    "name": "7zip Installer",
     "dependencies": [],
-    "minCliVersion": "2.2.0",
-    "minPhpVersion": "8.3.0",
-    "operatingSystems": [],
+    "minCliVersion": "2.8.0",
+    "minPhpVersion": "8.2.0",
+    "operatingSystems": [
+        "windows",
+        "ubuntu",
+        "fedora"
+    ],
     "architectures": [],
-    "description": "Installs 7zip"
+    "description": "createCmd() and extractCmd() give 7zip's commands to run in the background (used by mcservers backups), and create() can set the compression level"
 }
